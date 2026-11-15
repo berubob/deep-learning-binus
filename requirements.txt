@@ -1,0 +1,10 @@
+torch>=2.0.0
+transformers>=4.38.0
+accelerate>=0.27.0
+datasets>=2.18.0
+lxml>=4.9.0
+beautifulsoup4>=4.12.0
+pandas>=2.0.0
+tqdm>=4.65.0
+evaluate>=0.4.1
+rouge-score>=0.1.2
