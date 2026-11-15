@@ -38,6 +38,7 @@ data/
 output/
 *.xml
 *.json
+*.jsonl
 *.csv
 
 # Logs & Cache

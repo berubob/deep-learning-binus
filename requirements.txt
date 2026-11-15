@@ -9,4 +9,4 @@ tqdm>=4.65.0
 evaluate>=0.4.1
 rouge-score>=0.1.2
 ipykernel
-ipywidget
+ipywidgets
