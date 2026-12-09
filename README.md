@@ -1,12 +1,12 @@
 # Court Decision Summarization (Indonesian)
 
-Deep Learning project, BINUS University. We fine-tune a multilingual seq2seq model (mT5) to write a short summary of an Indonesian criminal court decision (*putusan*), and ship it as a small web demo.
+Deep Learning project, BINUS University. We fine-tune an Indonesian-only T5 model (IndoNanoT5) to write a short summary of an Indonesian criminal court decision (*putusan*), and ship it as a small web demo.
 
 | | |
 |---|---|
 | **Input** | One court decision, as an XML file from the indo-law dataset or as pasted text |
 | **Output** | A short summary (about 100 words) |
-| **Model** | `csebuetnlp/mT5_multilingual_XLSum` (mT5-base, about 580M parameters), fine-tuned |
+| **Model** | `LazarusNLP/IndoNanoT5-base` (T5, about 248M parameters, Indonesian-only vocabulary), fine-tuned |
 | **Metrics** | ROUGE-1/2/L/Lsum with confidence intervals, plus length, compression, repetition and abstractiveness (BERTScore optional) |
 | **Demo** | FastAPI backend and a single-page web UI |
 
@@ -63,8 +63,8 @@ flowchart LR
   B --> D[Target: amar_putusan]
   C --> E[Dedupe + 80/10/10 split]
   D --> E
-  E --> F[Baselines: Lead-N, Tail-N, zero-shot]
-  E --> G[Fine-tune mT5]
+  E --> F[Baselines: Lead-N, Tail-N]
+  E --> G[Fine-tune IndoNanoT5]
   G --> H[Evaluate on test set]
   F --> H
   H --> I[Export model + metrics + report]
@@ -89,11 +89,11 @@ Within each budget we keep the first two thirds and the last third of the text, 
 
 | Setting | Value |
 |---|---|
-| Base model | `csebuetnlp/mT5_multilingual_XLSum` (already trained for Indonesian news summarization) |
+| Base model | `LazarusNLP/IndoNanoT5-base` (pre-trained on Indonesian CulturaX text; not yet summarization-tuned) |
 | Max input / target length | 1024 / 192 tokens |
 | Epochs, effective batch size | 3, 16 (2 per step, 8 accumulation steps) |
-| Optimizer, learning rate | Adafactor, 3e-4 |
-| Precision | bf16 if supported, else fp32. mT5 overflows in fp16. |
+| Optimizer, learning rate | Fused AdamW, 1e-3 (weight decay 0.01) |
+| Precision | bf16 if supported, else fp32. T5-family models overflow in fp16. |
 | Generation | 4 beams, no repeated trigrams, up to 160 new tokens |
 | Split, seed | 80/10/10, 42 |
 | Model selection | Best validation loss |
@@ -106,7 +106,6 @@ Every system is scored on the same held-out test documents (first 200 of the tes
 |---|---|
 | Lead-100 | First 100 words of the model input |
 | Tail-100 | Last 100 words of the model input |
-| Zero-shot | The base model with no fine-tuning |
 | **Fine-tuned** | Our model |
 
 Metrics reported:
@@ -131,7 +130,6 @@ Paste the final table here once you have it:
 |---|---|---|---|
 | Lead-100 | | | |
 | Tail-100 | | | |
-| Zero-shot | | | |
 | Fine-tuned | | | |
 
 ## 5. Repository structure
@@ -156,7 +154,7 @@ Paste the final table here once you have it:
 
 ## 6. How to run
 
-**Requirements:** Python 3.11. A GPU with about 16 GB of memory is recommended for training. For a smaller GPU set `MODEL_NAME = "google/mt5-small"` in the notebook. For a quick dry run set `MAX_DOCS = 1500`.
+**Requirements:** Python 3.11. An 8 GB GPU (e.g. RTX 4060) is enough. If you run out of memory, keep `GRAD_CKPT = True` and `BATCH = 1`. For a quick dry run set `MAX_DOCS = 1500`.
 
 ```bash
 # 1. environment
@@ -193,7 +191,7 @@ Response fields: `summary`, `input_words`, `model_input_words`, `structured_xml`
 Notes:
 - XML input is split into sections and budgeted exactly as in training.
 - Plain pasted text is lowercased and stripped of punctuation to match the dataset's style, then trimmed to the same total length.
-- The model is about 2.3 GB, so CPU inference takes several seconds per document.
+- The model is about 1 GB, so CPU inference takes a few seconds per document.
 - Vercel cannot host the model (size and timeout limits). We run the demo locally. `deploy/` and `vercel.json` show how to split it into a Vercel front end and a Hugging Face Space backend.
 
 ## 8. Limitations
@@ -209,5 +207,5 @@ Notes:
 
 - Dataset: Nuranti, E. Q., Yulianti, E., & Husin, H. S. (2022). *Predicting the Category and the Length of Punishment in Indonesian Courts Based on Previous Court Decision Documents.* Computers, 11(6), 88. <https://www.mdpi.com/2073-431X/11/6/88>
 - Dataset repository: <https://github.com/ir-nlp-csui/indo-law>
-- Base model: Hasan, T. et al. (2021). *XL-Sum: Large-Scale Multilingual Abstractive Summarization for 44 Languages.* Findings of ACL 2021. <https://huggingface.co/csebuetnlp/mT5_multilingual_XLSum>
-- mT5: Xue, L. et al. (2021). *mT5: A Massively Multilingual Pre-trained Text-to-Text Transformer.* NAACL 2021.
+- Base model: LazarusNLP, *IndoNanoT5-base* (Apache 2.0), pre-trained on the Indonesian portion of CulturaX. <https://huggingface.co/LazarusNLP/IndoNanoT5-base>
+- T5: Raffel, C. et al. (2020). *Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer.* JMLR 21(140). <https://arxiv.org/abs/1910.10683>
