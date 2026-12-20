@@ -24,25 +24,55 @@ MANIFEST
 
 # Virtual Environment
 venv/
+.venv/
 env/
 ENV/
+
+# Secrets
+.env
+.env.*
 
 # IDE & Editor
 .vscode/
 .idea/
 *.swp
 *.swo
+.DS_Store
+Thumbs.db
 
-# Dataset & Output Files
+# Jupyter
+.ipynb_checkpoints/
+
+# Raw dataset & processed data
+dataset/
 data/
-output/
 *.xml
-*.json
 *.jsonl
 *.csv
+
+# Models (too large for git: share via Drive / Hugging Face Hub instead)
+models/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.spiece
+*.model
+
+# Generated outputs: keep the report, figures and metrics.json (the demo reads it)
+outputs/*
+!outputs/metrics.json
+!outputs/report.md
+!outputs/figures/
+*.json
+!outputs/metrics.json
+!vercel.json
 
 # Logs & Cache
 *.log
 .cache/
 huggingface/
 wandb/
+runs/

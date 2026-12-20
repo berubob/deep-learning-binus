@@ -1,13 +1,14 @@
-# Court Decision Summarization (Indonesian)
+# Court Verdict Generation (Indonesian)
 
-Deep Learning project, BINUS University. We fine-tune an Indonesian-only T5 model (IndoNanoT5) to write a short summary of an Indonesian criminal court decision (*putusan*), and ship it as a small web demo.
+Deep Learning project, BINUS University. We fine-tune an Indonesian T5 model to **generate the verdict (*amar putusan*) of a criminal court decision from the rest of the case file**, and ship it as a small local web demo.
 
 | | |
 |---|---|
-| **Input** | One court decision, as an XML file from the indo-law dataset or as pasted text |
-| **Output** | A short summary (about 100 words) |
-| **Model** | `LazarusNLP/IndoNanoT5-base` (T5, about 248M parameters, Indonesian-only vocabulary), fine-tuned |
-| **Metrics** | ROUGE-1/2/L/Lsum with confidence intervals, plus length, compression, repetition and abstractiveness (BERTScore optional) |
+| **Task** | Legal judgment prediction as text generation: case file without its verdict → verdict wording |
+| **Input** | Charges, facts, prosecutor's demand and judges' reasoning (indo-law XML, or pasted text) |
+| **Output** | The verdict: who is convicted or acquitted, of what, and (usually) the prison term |
+| **Model** | `LazarusNLP/IndoNanoT5-base-IndoSum` (T5, about 248M parameters, Indonesian-only vocabulary), fine-tuned on court decisions |
+| **Metrics** | ROUGE, plus entity metrics ROUGE cannot fake: defendant name, outcome, offense, prison term |
 | **Demo** | FastAPI backend and a single-page web UI |
 
 **Team**
@@ -17,195 +18,181 @@ Deep Learning project, BINUS University. We fine-tune an Indonesian-only T5 mode
 
 ---
 
-## 1. The problem
+## 1. Why verdict generation (and not summarization)
 
-Indonesian court decisions are long, often thousands of words. A reader has to get through the charges, the evidence, the prosecution's demand and the judges' reasoning before reaching the verdict. This project tests whether a fine-tuned language model can compress a decision into a few sentences that capture the outcome.
+Our first plan was to summarize decisions. The dataset we use (indo-law) was built for classifying punishment and **contains no human-written summaries**, so a summarizer would have nothing to learn from and nothing to be scored against. The verdict, however, is in every document, and it is the dataset's own ground truth. So the task is:
+
+- **Input:** the case file with the **`amar_putusan` section removed**. If it stayed in, the model could simply copy the answer.
+- **Target:** the first 70 words of the real `amar_putusan`.
+- **Evaluation:** compare the generated verdict with the real one.
 
 ## 2. Dataset: indo-law
 
-We use the **indo-law** dataset from the University of Indonesia IR-NLP group: <https://github.com/ir-nlp-csui/indo-law>
+From the University of Indonesia IR-NLP group: <https://github.com/ir-nlp-csui/indo-law>
 
 | Property | Value |
 |---|---|
 | Documents | 22,630 general criminal case decisions |
 | Format | XML, one file per decision, in the `dataset/` folder |
-| Text | Clean text extracted from PDFs published on the [Indonesian Supreme Court decision site](https://putusan3.mahkamahagung.go.id/). **Lowercase, punctuation removed.** |
+| Text | Clean text extracted from PDFs on the [Indonesian Supreme Court decision site](https://putusan3.mahkamahagung.go.id/). **Lowercase, punctuation removed.** |
 | Annotation | 11 sections tagged inside a root `<putusan>` element |
 
-**The 11 sections** (in document order): `kepala_putusan` (opener), `identitas` (defendant identity), `riwayat_penahanan`, `riwayat_perkara`, `riwayat_tuntutan` (prosecution demand), `riwayat_dakwaan` (indictment), `fakta`, `fakta_hukum` (legal facts), `pertimbangan_hukum` (legal considerations), `amar_putusan` (verdict), `penutup` (closing).
-
-**Metadata** on the `<putusan>` tag: `id`, `amar`, `amar_lainnya`, `klasifikasi`, `sub_klasifikasi`, `lama_hukuman`, `lembaga_peradilan`, `provinsi`, `status`, `url`. We do not use these for training.
+**Sections:** `kepala_putusan`, `identitas` (defendant), `riwayat_penahanan`, `riwayat_perkara`, `riwayat_tuntutan` (prosecutor's demand), `riwayat_dakwaan` (indictment), `fakta`, `fakta_hukum`, `pertimbangan_hukum` (judges' reasoning), `amar_putusan` (verdict), `penutup`.
 
 ### Getting the data
-
 ```bash
 git clone https://github.com/ir-nlp-csui/indo-law.git
-# copy the dataset/ folder into the root of this project
+# copy its dataset/ folder into the root of this project
 ```
-
-> **Do not commit the dataset to this repo.** The dataset authors do not allow public re-sharing of a copy without their permission. `dataset/` and `*.xml` are in `.gitignore` for this reason.
-
-### An important note: what counts as the "summary"?
-
-indo-law was built for classifying punishment, **so it has no human-written summaries**. A summarizer needs a target, so we use a proxy:
-
-- **Target:** the `amar_putusan` section (the operative verdict), trimmed to 100 words.
-- **Input:** the other sections. `amar_putusan` is **removed from the input** so the model cannot copy the answer.
-
-In practice the model learns to write the verdict-style conclusion from the case facts and reasoning. If a future dataset version includes a summary tag (`ringkasan`, `ringkasan_putusan` or `abstrak`), the notebook detects it and uses it automatically.
+> **Do not commit the dataset to this repo.** The authors do not allow public re-sharing of a copy without permission. `dataset/` and `*.xml` are in `.gitignore`.
 
 ## 3. Pipeline
 
 ```mermaid
 flowchart LR
   A[indo-law XML] --> B[Parse sections]
-  B --> C[Build input: per-section word budgets]
-  B --> D[Target: amar_putusan]
+  B --> C["Input: sections with word budgets, WITHOUT amar_putusan"]
+  B --> D["Target: first 70 words of amar_putusan"]
   C --> E[Dedupe + 80/10/10 split]
   D --> E
-  E --> F[Baselines: Lead-N, Tail-N]
-  E --> G[Fine-tune IndoNanoT5]
-  G --> H[Evaluate on test set]
+  E --> F[Baselines]
+  E --> G[Fine-tune IndoNanoT5-IndoSum]
+  G --> H[Evaluate on held-out test set]
   F --> H
   H --> I[Export model + metrics + report]
   I --> J[FastAPI + web demo]
 ```
 
-All of it lives in **`main.ipynb`**, run top to bottom.
+Everything lives in **`notebooks/main.ipynb`**, run top to bottom.
 
-**Why a per-section budget?** The median decision is far longer than the model's 1,024-token window. Taking the first 1,024 tokens would only show the defendant's identity. Instead each key section contributes a fixed number of words, so the model sees the whole case:
+**Per-section word budgets.** A decision is thousands of words; the model reads about 690 chosen words so it sees the whole case:
 
-| Section | Word budget |
-|---|---|
-| `identitas` | 60 |
-| `riwayat_dakwaan` | 150 |
-| `fakta_hukum` (falls back to `fakta`) | 150 |
-| `riwayat_tuntutan` | 80 |
-| `pertimbangan_hukum` | 250 |
+| Section | Words | Part kept |
+|---|---|---|
+| `identitas` | 60 | start |
+| `riwayat_dakwaan` | 150 | start |
+| `fakta_hukum` (falls back to `fakta`) | 150 | start and end |
+| `riwayat_tuntutan` | 80 | start |
+| `pertimbangan_hukum` | 250 | start and end |
 
-Within each budget we keep the first two thirds and the last third of the text, because conclusions tend to sit at the end.
-
-**Training setup**
+**Training**
 
 | Setting | Value |
 |---|---|
-| Base model | `LazarusNLP/IndoNanoT5-base` (pre-trained on Indonesian CulturaX text; not yet summarization-tuned) |
-| Max input / target length | 1024 / 192 tokens |
+| Base model | `LazarusNLP/IndoNanoT5-base-IndoSum` (IndoNanoT5, already fine-tuned for Indonesian news summarization) |
+| Max input / target length | 1024 / 160 tokens |
 | Epochs, effective batch size | 3, 16 (2 per step, 8 accumulation steps) |
-| Optimizer, learning rate | Fused AdamW, 1e-3 (weight decay 0.01) |
-| Precision | bf16 if supported, else fp32. T5-family models overflow in fp16. |
+| Optimizer, learning rate | Fused AdamW, 3e-4 (weight decay 0.01) |
+| Precision | bf16 if supported, else fp32 (T5-family models overflow in fp16) |
 | Generation | 4 beams, no repeated trigrams, up to 160 new tokens |
 | Split, seed | 80/10/10, 42 |
-| Model selection | Best validation loss |
+| Quick test | `QUICK_TEST = True` trains on about 3,000 documents; set `False` for the full run |
 
 ## 4. Evaluation
 
-Every system is scored on the same held-out test documents (first 200 of the test split):
+Every system is scored on the same held-out test decisions (first 200 of the test split):
 
 | System | What it is |
 |---|---|
-| Lead-100 | First 100 words of the model input |
-| Tail-100 | Last 100 words of the model input |
+| Lead-100 / Tail-100 | First / last 100 words of the model input |
+| Constant typical verdict | One fixed, typical verdict for every case: how much you score **without reading the case** |
+| No legal tuning | The IndoSum checkpoint before fine-tuning on decisions |
 | **Fine-tuned** | Our model |
 
-Metrics reported:
-- **ROUGE-1 / ROUGE-2 / ROUGE-L / ROUGE-Lsum** (precision, recall, F1). ROUGE-L also gets a 95% bootstrap confidence interval.
-- **Length ratio**: summary length divided by reference length.
-- **Compression**: summary length divided by input length.
-- **Repetition**: share of repeated trigrams.
-- **Novel-unigram %**: how abstractive the output is compared with the input.
-- **BERTScore** (optional, set `USE_BERTSCORE = True`).
+**Why ROUGE alone is not enough.** Verdicts are formulaic ("mengadili: 1. menyatakan terdakwa … terbukti …"), so a model that never reads the case can still score well. The constant-verdict row measures exactly that. Entity metrics cannot be faked that way:
+
+| Metric | Meaning |
+|---|---|
+| ROUGE-1 / 2 / L / Lsum | Word overlap with the real verdict (95% bootstrap CI on ROUGE-L) |
+| **Name acc** | Defendant name matches (at least 80% of the name words; tolerant of *als/alias/bin* and spelling variants) |
+| **Outcome acc** | Same result: guilty, acquitted or released |
+| **Offense F1** | Word overlap on the offense named after "melakukan tindak pidana" |
+| **Term ±6 mo / exact / MAE** | Prison term within 6 months, exactly right, and mean error in months |
+| Length ratio, compression, repetition, novel-unigram % | Output health checks |
+
+Run the entity metrics alone on saved predictions: `python -m app.metrics`.
 
 ### Results
 
-Results depend on your run and are not hard-coded here. After running the notebook, the full table and plots are in:
-- `outputs/report.md`: auto-generated report with the results table and examples
-- `outputs/metrics.json`: raw numbers (the demo page reads this)
-- `outputs/figures/`: loss curve, ROUGE comparison and per-document score distribution
-- `outputs/test_predictions.csv`: every prediction next to its reference
+Quick run: about 3,000 documents, 200 test decisions. Update this table after the full run. `outputs/report.md` has the auto-generated table with all columns.
 
-Paste the final table here once you have it:
+| System | ROUGE-1 | ROUGE-2 | ROUGE-L | Name acc | Sentence exact |
+|---|---|---|---|---|---|
+| Lead-100 | 0.172 | 0.067 | 0.122 | 0.000 | 0.000 |
+| Tail-100 | 0.249 | 0.081 | 0.166 | 0.188 | 0.013 |
+| Constant typical verdict | 0.534 | 0.376 | 0.486 | 0.000 | 0.076 |
+| No legal tuning | 0.174 | 0.062 | 0.126 | 0.018 | 0.000 |
+| **Fine-tuned** | **0.633** | **0.509** | **0.601** | **0.665** | 0.114 |
 
-| System | ROUGE-1 | ROUGE-2 | ROUGE-L |
-|---|---|---|---|
-| Lead-100 | | | |
-| Tail-100 | | | |
-| Fine-tuned | | | |
+How to read it: a fixed generic verdict already reaches ROUGE-L 0.486, so the real gain from the model is about 0.11 ROUGE-L. The clearer evidence is the name accuracy of 66.5% against 0% for the constant verdict. Prison-term accuracy is still weak.
 
 ## 5. Repository structure
 
 ```
 .
-├── main.ipynb                 # full pipeline: inspect, parse, EDA, train, evaluate, export
+├── notebooks/main.ipynb       # full pipeline: inspect, parse, EDA, train, evaluate, export
 ├── requirements.txt
-├── vercel.json                # optional: only for the split Vercel + Hugging Face deployment
 ├── app/
 │   ├── summarizer.py          # preprocessing + inference, shared by notebook and server
+│   ├── metrics.py             # entity metrics (name, outcome, offense, prison term)
 │   ├── server.py              # FastAPI: /api/summarize, /api/metrics, /api/health
 │   └── static/index.html      # demo page
-├── deploy/                    # optional Hugging Face Space (Docker) files
 ├── dataset/                   # indo-law XML files (you download this, not committed)
 ├── data/processed/            # train/val/test .jsonl (generated, not committed)
 ├── models/court-summarizer/   # exported model (generated, not committed)
 └── outputs/                   # report.md, metrics.json, figures/ (generated)
 ```
-
-`app/summarizer.py` exists so that training and the demo preprocess text in exactly the same way.
+`/api/summarize` keeps its old name; it returns the predicted verdict in the `summary` field.
 
 ## 6. How to run
 
-**Requirements:** Python 3.11. An 8 GB GPU (e.g. RTX 4060) is enough. If you run out of memory, keep `GRAD_CKPT = True` and `BATCH = 1`. For a quick dry run set `MAX_DOCS = 1500`.
+**Requirements:** Python 3.11. An 8 GB GPU (e.g. RTX 4060) is enough; use `GRAD_CKPT = True` and `BATCH = 1` if memory runs out.
 
-```bash
-# 1. environment
-python -m venv .venv
-source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+```bat
+:: 1. environment (uv)
+uv venv
+uv pip install -r requirements.txt
+uv pip install torch --torch-backend=cu128     :: CUDA build of PyTorch
 
-# 2. dataset: put indo-law's dataset/ folder in the project root (see section 2)
+:: 2. dataset: put indo-law's dataset\ folder in the project root (section 2)
 
-# 3. train + evaluate + export
-jupyter notebook main.ipynb        # Run All
+:: 3. train + evaluate + export: open notebooks\main.ipynb and Run All
 
-# 4. live demo
-uvicorn app.server:app --port 8000
-# open http://localhost:8000
+:: 4. live demo, from the project root
+.venv\Scripts\python.exe -m uvicorn app.server:app --port 8000
+:: open http://localhost:8000
 ```
-
-Free the GPU first by closing the notebook kernel before starting the server.
+Close the notebook kernel before starting the server so the GPU is free.
 
 ## 7. Live demo
 
-Open the page, then paste a decision or upload an XML file and press **Summarize**. The page shows the summary, how many words the model actually read, and the model's test scores.
-
-API example:
+Paste a case or upload an XML file and press **Generate verdict**. The page shows a **key facts** box (defendant, outcome, offense, prison term, each read from the generated text), the verdict as a **numbered list** (*Mengadili: 1. … 2. …*), how many words the model read, and the model's test scores. The list is formatting only: the model still writes one paragraph, which `app/summarizer.py` splits at its own item numbers. The API response keeps `summary` (paragraph) and adds `items` and `key_facts`.
 
 ```bash
 curl -X POST http://localhost:8000/api/summarize \
   -H "Content-Type: application/json" \
-  -d '{"text": "<paste decision text or XML here>", "num_beams": 4}'
+  -d '{"text": "<case text or XML>", "num_beams": 4}'
 ```
 
-Response fields: `summary`, `input_words`, `model_input_words`, `structured_xml`, `metadata`, `seconds`.
-
-Notes:
 - XML input is split into sections and budgeted exactly as in training.
-- Plain pasted text is lowercased and stripped of punctuation to match the dataset's style, then trimmed to the same total length.
-- The model is about 1 GB, so CPU inference takes a few seconds per document.
-- Vercel cannot host the model (size and timeout limits). We run the demo locally. `deploy/` and `vercel.json` show how to split it into a Vercel front end and a Hugging Face Space backend.
+- Pasted plain text is split on typical phrases ("didakwa", "menuntut", "fakta hukum"), **any verdict block is removed** (also the letter-spaced `M E N G A D I L I`), then lowercased and stripped of punctuation to match the dataset.
+- The model is about 1 GB; CPU inference takes a few seconds per case. It is too large for Vercel's serverless limits, so we run the demo locally.
 
-## 8. Limitations
+## 8. Limitations and responsible use
 
-- **The target is a proxy.** The model is trained to write the verdict, not a human-written summary. Scores against `amar_putusan` look better than scores against free-form summaries would, because verdicts are very formulaic. For a stronger evaluation, write reference summaries for about 30 test decisions by hand and score those too.
-- **ROUGE measures word overlap, not legal correctness.** A summary can score well and still get a detail wrong, such as a name, an article number or a sentence length.
-- **Output style follows the data.** Summaries come out lowercase with no punctuation.
-- **Long decisions are excerpted.** The model reads section excerpts, not the full text.
-- **Scope.** Training covers general criminal cases from one source. Other case types may not work well.
-- **Not legal advice.** Generated summaries are a reading aid and must be checked by a person against the original document.
+- **Not legal advice.** The output is a statistical imitation of past decisions. It must not be used to decide, predict or advise on a real case.
+- **ROUGE flatters the model.** The constant-verdict baseline shows how much of the score is boilerplate. Cite the entity metrics next to it.
+- **Prison terms are unreliable.** The sentence is decided in the verdict, which the model never sees. Exact accuracy is about 11%.
+- **Names come from the case text.** The model can copy a name it sees but can also invent a plausible one. Check against the source.
+- **Narrow scope.** General criminal cases from one source and one time span; the model learns that court's habits and biases.
+- **Output style follows the data.** Lowercase, no punctuation, and some letter-spaced names from PDF extraction.
+- **Results shown are from a quick run** (about 3,000 documents, 200 test cases), so differences of a few points are within noise.
 
 ## 9. References
 
 - Dataset: Nuranti, E. Q., Yulianti, E., & Husin, H. S. (2022). *Predicting the Category and the Length of Punishment in Indonesian Courts Based on Previous Court Decision Documents.* Computers, 11(6), 88. <https://www.mdpi.com/2073-431X/11/6/88>
 - Dataset repository: <https://github.com/ir-nlp-csui/indo-law>
-- Base model: LazarusNLP, *IndoNanoT5-base* (Apache 2.0), pre-trained on the Indonesian portion of CulturaX. <https://huggingface.co/LazarusNLP/IndoNanoT5-base>
+- Base model: LazarusNLP, *IndoNanoT5-base-IndoSum* (Apache 2.0), a summarization fine-tune of *IndoNanoT5-base* (pre-trained on the Indonesian portion of CulturaX). <https://huggingface.co/LazarusNLP/IndoNanoT5-base-IndoSum>
+- IndoSum: Kurniawan, K. & Louvan, S. (2018). *IndoSum: A New Benchmark Dataset for Indonesian Text Summarization.* IALP 2018.
 - T5: Raffel, C. et al. (2020). *Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer.* JMLR 21(140). <https://arxiv.org/abs/1910.10683>
+- Related task: Xiao, C. et al. (2018). *CAIL2018: A Large-Scale Legal Dataset for Judgment Prediction.* arXiv:1807.02478.
