@@ -18,15 +18,7 @@ Deep Learning project, BINUS University. We fine-tune an Indonesian T5 model to 
 
 ---
 
-## 1. Why verdict generation (and not summarization)
-
-Our first plan was to summarize decisions. The dataset we use (indo-law) was built for classifying punishment and **contains no human-written summaries**, so a summarizer would have nothing to learn from and nothing to be scored against. The verdict, however, is in every document, and it is the dataset's own ground truth. So the task is:
-
-- **Input:** the case file with the **`amar_putusan` section removed**. If it stayed in, the model could simply copy the answer.
-- **Target:** the first 70 words of the real `amar_putusan`.
-- **Evaluation:** compare the generated verdict with the real one.
-
-## 2. Dataset: indo-law
+## 1. Dataset: indo-law
 
 From the University of Indonesia IR-NLP group: <https://github.com/ir-nlp-csui/indo-law>
 
@@ -46,7 +38,7 @@ git clone https://github.com/ir-nlp-csui/indo-law.git
 ```
 > **Do not commit the dataset to this repo.** The authors do not allow public re-sharing of a copy without permission. `dataset/` and `*.xml` are in `.gitignore`.
 
-## 3. Pipeline
+## 2. Pipeline
 
 ```mermaid
 flowchart LR
@@ -88,7 +80,7 @@ Everything lives in **`notebooks/main.ipynb`**, run top to bottom.
 | Split, seed | 80/10/10, 42 |
 | Quick test | `QUICK_TEST = True` trains on about 3,000 documents; set `False` for the full run |
 
-## 4. Evaluation
+## 3. Evaluation
 
 Every system is scored on the same held-out test decisions (first 200 of the test split):
 
@@ -126,7 +118,7 @@ Quick run: about 3,000 documents, 200 test decisions. Update this table after th
 
 How to read it: a fixed generic verdict already reaches ROUGE-L 0.486, so the real gain from the model is about 0.11 ROUGE-L. The clearer evidence is the name accuracy of 66.5% against 0% for the constant verdict. Prison-term accuracy is still weak.
 
-## 5. Repository structure
+## 4. Repository structure
 
 ```
 .
@@ -144,7 +136,7 @@ How to read it: a fixed generic verdict already reaches ROUGE-L 0.486, so the re
 ```
 `/api/summarize` keeps its old name; it returns the predicted verdict in the `summary` field.
 
-## 6. How to run
+## 5. How to run
 
 **Requirements:** Python 3.11. An 8 GB GPU (e.g. RTX 4060) is enough; use `GRAD_CKPT = True` and `BATCH = 1` if memory runs out.
 
@@ -164,7 +156,7 @@ uv pip install torch --torch-backend=cu128     :: CUDA build of PyTorch
 ```
 Close the notebook kernel before starting the server so the GPU is free.
 
-## 7. Live demo
+## 6. Live demo
 
 Paste a case or upload an XML file and press **Generate verdict**. The page shows a **key facts** box (defendant, outcome, offense, prison term, each read from the generated text), the verdict as a **numbered list** (*Mengadili: 1. … 2. …*), how many words the model read, and the model's test scores. The list is formatting only: the model still writes one paragraph, which `app/summarizer.py` splits at its own item numbers. The API response keeps `summary` (paragraph) and adds `items` and `key_facts`.
 
@@ -178,7 +170,7 @@ curl -X POST http://localhost:8000/api/summarize \
 - Pasted plain text is split on typical phrases ("didakwa", "menuntut", "fakta hukum"), **any verdict block is removed** (also the letter-spaced `M E N G A D I L I`), then lowercased and stripped of punctuation to match the dataset.
 - The model is about 1 GB; CPU inference takes a few seconds per case. It is too large for Vercel's serverless limits, so we run the demo locally.
 
-## 8. Limitations and responsible use
+## 7. Limitations and responsible use
 
 - **Not legal advice.** The output is a statistical imitation of past decisions. It must not be used to decide, predict or advise on a real case.
 - **ROUGE flatters the model.** The constant-verdict baseline shows how much of the score is boilerplate. Cite the entity metrics next to it.
@@ -188,7 +180,7 @@ curl -X POST http://localhost:8000/api/summarize \
 - **Output style follows the data.** Lowercase, no punctuation, and some letter-spaced names from PDF extraction.
 - **Results shown are from a quick run** (about 3,000 documents, 200 test cases), so differences of a few points are within noise.
 
-## 9. References
+## 8. References
 
 - Dataset: Nuranti, E. Q., Yulianti, E., & Husin, H. S. (2022). *Predicting the Category and the Length of Punishment in Indonesian Courts Based on Previous Court Decision Documents.* Computers, 11(6), 88. <https://www.mdpi.com/2073-431X/11/6/88>
 - Dataset repository: <https://github.com/ir-nlp-csui/indo-law>
