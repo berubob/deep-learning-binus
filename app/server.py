@@ -29,7 +29,7 @@ app = FastAPI(title="Court Verdict Generator", lifespan=lifespan)
 class SummarizeRequest(BaseModel):
     text: str = Field(min_length=50, max_length=2_000_000)
     num_beams: int = Field(4, ge=1, le=8)
-    max_new_tokens: int = Field(160, ge=32, le=320)
+    max_new_tokens: int = Field(1024, ge=32, le=2048)
 
 
 @app.get("/api/health")

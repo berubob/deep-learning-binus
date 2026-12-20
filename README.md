@@ -23,7 +23,7 @@ Deep Learning project, BINUS University. We fine-tune an Indonesian T5 model to 
 Our first plan was to summarize decisions. The dataset we use (indo-law) was built for classifying punishment and **contains no human-written summaries**, so a summarizer would have nothing to learn from and nothing to be scored against. The verdict, however, is in every document, and it is the dataset's own ground truth. So the task is:
 
 - **Input:** the case file with the **`amar_putusan` section removed**. If it stayed in, the model could simply copy the answer.
-- **Target:** the first 70 words of the real `amar_putusan`.
+- **Target:** the first 500 words of the real `amar_putusan` (the `target` reference text).
 - **Evaluation:** compare the generated verdict with the real one.
 
 ## 2. Dataset: indo-law
@@ -51,8 +51,8 @@ git clone https://github.com/ir-nlp-csui/indo-law.git
 ```mermaid
 flowchart LR
   A[indo-law XML] --> B[Parse sections]
-  B --> C["Input: sections with word budgets, WITHOUT amar_putusan"]
-  B --> D["Target: first 70 words of amar_putusan"]
+  B --> C["Input: full key sections, WITHOUT amar_putusan"]
+  B --> D["Target: first 500 words of amar_putusan"]
   C --> E[Dedupe + 80/10/10 split]
   D --> E
   E --> F[Baselines]
@@ -63,30 +63,22 @@ flowchart LR
   I --> J[FastAPI + web demo]
 ```
 
-Everything lives in **`notebooks/main.ipynb`**, run top to bottom.
+Everything lives in **`main.ipynb`** (repo root), run top to bottom.
 
-**Per-section word budgets.** A decision is thousands of words; the model reads about 690 chosen words so it sees the whole case:
-
-| Section | Words | Part kept |
-|---|---|---|
-| `identitas` | 60 | start |
-| `riwayat_dakwaan` | 150 | start |
-| `fakta_hukum` (falls back to `fakta`) | 150 | start and end |
-| `riwayat_tuntutan` | 80 | start |
-| `pertimbangan_hukum` | 250 | start and end |
+**Input sections (no budget, no cap).** The model reads these sections **in full**, with no word budget and no source token limit: `identitas`, `riwayat_dakwaan`, `fakta_hukum` (falls back to `fakta`), `riwayat_tuntutan`, `pertimbangan_hukum`. No `QUICK_TEST` cap: the notebook trains on the full dataset.
 
 **Training**
 
 | Setting | Value |
 |---|---|
 | Base model | `LazarusNLP/IndoNanoT5-base-IndoSum` (IndoNanoT5, already fine-tuned for Indonesian news summarization) |
-| Max input / target length | 1024 / 160 tokens |
-| Epochs, effective batch size | 3, 16 (2 per step, 8 accumulation steps) |
+| Max source / target length | no cap / 1024 tokens (target: 500 words) |
+| Epochs, effective batch size | 20 with early stopping (patience 3), 16 (1 per step, 16 accumulation steps) |
 | Optimizer, learning rate | Fused AdamW, 3e-4 (weight decay 0.01) |
 | Precision | bf16 if supported, else fp32 (T5-family models overflow in fp16) |
-| Generation | 4 beams, no repeated trigrams, up to 160 new tokens |
+| Generation | 4 beams, no repeated trigrams, up to 1024 new tokens |
 | Split, seed | 80/10/10, 42 |
-| Quick test | `QUICK_TEST = True` trains on about 3,000 documents; set `False` for the full run |
+| Quick test | `QUICK_TEST = False` — full dataset |
 
 ## 4. Evaluation
 
@@ -114,7 +106,7 @@ Run the entity metrics alone on saved predictions: `python -m app.metrics`.
 
 ### Results
 
-Quick run: about 3,000 documents, 200 test decisions. Update this table after the full run. `outputs/report.md` has the auto-generated table with all columns.
+Results below are from an earlier quick run (about 3,000 documents, 200 test decisions). The notebook is now configured for the full run (20 epochs, early stopping, 500-word target, no input cap); update this table after that run. `outputs/report.md` has the auto-generated table with all columns.
 
 | System | ROUGE-1 | ROUGE-2 | ROUGE-L | Name acc | Sentence exact |
 |---|---|---|---|---|---|
@@ -130,7 +122,7 @@ How to read it: a fixed generic verdict already reaches ROUGE-L 0.486, so the re
 
 ```
 .
-├── notebooks/main.ipynb       # full pipeline: inspect, parse, EDA, train, evaluate, export
+├── main.ipynb                 # full pipeline: inspect, parse, EDA, train, evaluate, export
 ├── requirements.txt
 ├── app/
 │   ├── summarizer.py          # preprocessing + inference, shared by notebook and server
@@ -156,7 +148,7 @@ uv pip install torch --torch-backend=cu128     :: CUDA build of PyTorch
 
 :: 2. dataset: put indo-law's dataset\ folder in the project root (section 2)
 
-:: 3. train + evaluate + export: open notebooks\main.ipynb and Run All
+:: 3. train + evaluate + export: open main.ipynb and Run All
 
 :: 4. live demo, from the project root
 .venv\Scripts\python.exe -m uvicorn app.server:app --port 8000
@@ -174,7 +166,7 @@ curl -X POST http://localhost:8000/api/summarize \
   -d '{"text": "<case text or XML>", "num_beams": 4}'
 ```
 
-- XML input is split into sections and budgeted exactly as in training.
+- XML input is split into its full key sections exactly as in training.
 - Pasted plain text is split on typical phrases ("didakwa", "menuntut", "fakta hukum"), **any verdict block is removed** (also the letter-spaced `M E N G A D I L I`), then lowercased and stripped of punctuation to match the dataset.
 - The model is about 1 GB; CPU inference takes a few seconds per case. It is too large for Vercel's serverless limits, so we run the demo locally.
 

@@ -18,33 +18,12 @@ SECTIONS = [
 # Tags that, if present, hold a human-written summary (used as the target when available)
 REFERENCE_TAGS = ["ringkasan", "ringkasan_putusan", "abstrak"]
 
-# (section, word budget). Every section gets a slice of the model input, so the model sees the
-# whole case instead of only the first N tokens. 'fakta' is used when 'fakta_hukum' is empty.
-SOURCE_BUDGET = {
-    "identitas": 60,
-    "riwayat_dakwaan": 150,
-    "fakta_hukum": 150,
-    "riwayat_tuntutan": 80,
-    "pertimbangan_hukum": 250,
-}
-
-
-# For these sections the important facts (who, what charge, what demand) come first: keep the head only.
-HEAD_ONLY = {"identitas", "riwayat_dakwaan", "riwayat_tuntutan"}
+# Key sections fed to the model in full (no word budget, no token cap). 'fakta' is used when 'fakta_hukum' is empty.
+SOURCE_SECTIONS = ["identitas", "riwayat_dakwaan", "fakta_hukum", "riwayat_tuntutan", "pertimbangan_hukum"]
 
 
 def clean_text(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
-
-
-def trim(text: str, n_words: int) -> str:
-    """Keep the first 2/3 and last 1/3 of the budget (conclusions usually sit at the end)."""
-    words = text.split()
-    if len(words) <= n_words:
-        return text
-    head = int(n_words * 2 / 3)
-    tail = n_words - head
-    return " ".join(words[:head]) + " ... " + " ".join(words[-tail:])
 
 
 def normalize_like_dataset(text: str) -> str:
@@ -185,16 +164,14 @@ def parse_xml_string(xml: str) -> dict:
     }
 
 
-def build_source(sections: dict, budget: dict = None) -> str:
-    budget = budget or SOURCE_BUDGET
+def build_source(sections: dict) -> str:
     parts = []
-    for name, n in budget.items():
+    for name in SOURCE_SECTIONS:
         text = sections.get(name, "")
         if not text and name == "fakta_hukum":
             text = sections.get("fakta", "")
         if text:
-            body = " ".join(text.split()[:n]) if name in HEAD_ONLY else trim(text, n)
-            parts.append(f"[{name.replace('_', ' ').upper()}] {body}")
+            parts.append(f"[{name.replace('_', ' ').upper()}] {text}")
     return "\n".join(parts)
 
 
@@ -215,7 +192,7 @@ class Summarizer:
         self.model.to(self.device)
 
     def prepare(self, text: str):
-        """XML decision -> budgeted multi-section source. Plain text -> head/tail trim."""
+        """XML decision -> full key sections (no budget, no cap). Plain text -> best-effort sections."""
         meta = {}
         if looks_like_xml(text):
             doc = parse_xml_string(text)
@@ -223,21 +200,19 @@ class Summarizer:
             exclude = set(self.cfg.get("exclude_sections", []))
             secs = {k: v for k, v in doc["sections"].items() if k not in exclude}
             if any(secs.values()):
-                return build_source(secs, self.cfg["source_budget"]), meta, True
+                return build_source(secs), meta, True
             text = doc["raw_text"]
         secs = plain_text_to_sections(text)
         exclude = set(self.cfg.get("exclude_sections", []))
         secs = {k: v for k, v in secs.items() if k not in exclude}
         if sum(1 for k in ("riwayat_dakwaan", "riwayat_tuntutan", "pertimbangan_hukum") if secs.get(k)) >= 2:
-            return build_source(secs, self.cfg["source_budget"]), meta, True
-        total = sum(self.cfg["source_budget"].values())
-        return trim(normalize_like_dataset(text), total), meta, False
+            return build_source(secs), meta, True
+        return normalize_like_dataset(text), meta, False
 
     def summarize(self, text: str, num_beams: int = None, max_new_tokens: int = None) -> dict:
         t0 = time.time()
         source, meta, structured = self.prepare(text)
-        enc = self.tok(source, max_length=self.cfg["max_source_len"], truncation=True,
-                       return_tensors="pt").to(self.device)
+        enc = self.tok(source, return_tensors="pt").to(self.device)
         with self.torch.inference_mode():
             out = self.model.generate(
                 **enc,
